@@ -1,0 +1,101 @@
+name: Build Unsigned iOS IPA
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build-ios-ipa:
+    name: Build iOS ARM64 Unsigned IPA
+    runs-on: macos-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Generate iOS native project (Expo Prebuild)
+        run: npx expo prebuild --platform ios --no-install
+
+      - name: Install CocoaPods dependencies
+        working-directory: ios
+        env:
+          LANG: en_US.UTF-8
+        run: |
+          pod --version
+          pod install || pod install --repo-update
+
+      - name: Configure Node binary for Xcode build phases
+        run: |
+          echo "export NODE_BINARY=$(command -v node)" > ios/.xcode.env.local
+          cat ios/.xcode.env.local
+
+      - name: Build unsigned Release .app for iPhone (arm64)
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          WORKSPACE=$(find ios -maxdepth 1 -name "*.xcworkspace" | head -n 1)
+          if [[ -z "$WORKSPACE" ]]; then
+            echo "Error: No .xcworkspace found in ios/"
+            exit 1
+          fi
+          SCHEME=$(basename "$WORKSPACE" .xcworkspace)
+          echo "Building workspace: $WORKSPACE (scheme: $SCHEME)"
+
+          xcodebuild \
+            -workspace "$WORKSPACE" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath ios/build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build
+
+      - name: Package unsigned .ipa for Sideloadly
+        run: |
+          set -euo pipefail
+          APP_PATH=$(find ios/build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
+          if [[ -z "$APP_PATH" ]]; then
+            echo "Error: Built .app bundle not found in ios/build/Build/Products/Release-iphoneos"
+            exit 1
+          fi
+
+          echo "Found app bundle: $APP_PATH"
+          ls -la "$APP_PATH"
+
+          if [[ ! -f "$APP_PATH/main.jsbundle" ]]; then
+            echo "Error: main.jsbundle not found in $APP_PATH (Release JS bundle missing)"
+            exit 1
+          fi
+
+          APP_NAME=$(basename "$APP_PATH" .app)
+          IPA_NAME="${APP_NAME}-unsigned.ipa"
+
+          rm -rf ipa_staging "$IPA_NAME"
+          mkdir -p ipa_staging/Payload
+          ditto "$APP_PATH" "ipa_staging/Payload/${APP_NAME}.app"
+          (cd ipa_staging && zip -qr -y "../$IPA_NAME" Payload)
+          ls -lh "$IPA_NAME"
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: HelloWorld-unsigned-ipa
+          path: "*-unsigned.ipa"
+          retention-days: 30
+          if-no-files-found: error
