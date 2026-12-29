@@ -1,0 +1,3 @@
+# Ensure shell scripts keep LF line endings on Windows for macOS CI runners
+*.sh text eol=lf
+codemagic.yaml text eol=lf
