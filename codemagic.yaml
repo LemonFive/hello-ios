@@ -19,7 +19,6 @@ workflows:
         LANG: en_US.UTF-8
         OUTPUT_DIR: build/ios/ipa
       xcode: latest
-      node: default
       cocoapods: default
 
     cache:
